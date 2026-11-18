@@ -1,0 +1,150 @@
+{
+  "ranAt": "2026-11-16T03:42:46.013Z",
+  "browser": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  "results": [
+    {
+      "id": "TC1",
+      "name": "Close and reopen the browser to test persistent data",
+      "pass": true,
+      "steps": [
+        "Save the profile, preferences and invoices, then close the whole browser (Browser.close)",
+        "Relaunch the browser with the same user profile and open the app"
+      ],
+      "evidence": {
+        "beforeClose": {
+          "business": "Sharma General Stores",
+          "state": "29",
+          "compact": true,
+          "invoices": 13,
+          "lastReport": true,
+          "sessionTab": "TAB-MDSC8X"
+        },
+        "afterReopen_business": "Sharma General Stores",
+        "afterReopen_state": "29",
+        "afterReopen_compactPref": true,
+        "afterReopen_invoicesInDB": 13,
+        "afterReopen_ledgerRowsShown": 13,
+        "welcomeLine": "Welcome back, Sharma General Stores · last visit just now",
+        "savedLocation": "Karnataka (29)",
+        "lastReport": "Last analysis on this browser: 16 Nov, 09:12 am · 2,50,013 bills in 0.69 s (main thread). Summary kept in Local Storage.",
+        "newSessionTabId": "TAB-UUE7P3",
+        "sessionDraftAfterRestart": null
+      }
+    },
+    {
+      "id": "TC2",
+      "name": "Open the application in two tabs to test session behaviour",
+      "pass": true,
+      "steps": [
+        "In tab A type a draft bill, then reload tab A",
+        "Open tab B on the same URL",
+        "Compare tab IDs and drafts (Session Storage) and the profile/ledger (Local Storage/IndexedDB)",
+        "Change the phone number in tab B and check tab A"
+      ],
+      "evidence": {
+        "tabA_id": "TAB-MDSC8X",
+        "tabA_afterReload_id": "TAB-MDSC8X",
+        "tabA_reloads": 1,
+        "tabA_draftAfterReload": "Draft only in tab A",
+        "tabA_chip": "Restored from this tab",
+        "tabB_id": "TAB-SJRGYM",
+        "tabB_draftCustomer": "(empty)",
+        "tabB_sessionDraft": null,
+        "sharedBusinessName": "Sharma General Stores",
+        "ledgerRowsA": 13,
+        "ledgerRowsB": 13,
+        "tabA_phoneAfterTabBSave": "9900011122"
+      }
+    },
+    {
+      "id": "TC3",
+      "name": "Add, retrieve, update and delete records in IndexedDB",
+      "pass": true,
+      "steps": [
+        "Fill a B2B invoice (Patil Hardware, Maharashtra GSTIN) and save it",
+        "Save a B2C walk-in bill and add 12 sample bills",
+        "Open an invoice from the ledger (retrieve)",
+        "Toggle status to paid, then edit quantity and notes (update)",
+        "Delete the last invoice and confirm (delete)"
+      ],
+      "evidence": {
+        "countBefore": 0,
+        "countAfterAdd": 1,
+        "countAfterSeed": 14,
+        "countAfterDelete": 13,
+        "statusBefore": "unpaid",
+        "statusAfter": "paid",
+        "totalBefore": 11092,
+        "totalAfterEdit": 13688,
+        "deletedRecordFound": false,
+        "interStateCheck": {
+          "pill": "Inter-state · Karnataka → Maharashtra · IGST",
+          "igst": "₹1,692",
+          "total": "₹11,092"
+        },
+        "intraStateCheck": {
+          "pill": "Intra-state · Karnataka → Karnataka · CGST + SGST",
+          "cgst": "₹32",
+          "sgst": "₹32"
+        }
+      }
+    },
+    {
+      "id": "TC4",
+      "name": "Deny location permission and demonstrate error handling",
+      "pass": true,
+      "steps": [
+        "Set the geolocation permission to \"denied\" for the origin",
+        "Click \"Detect my state\" in the profile and the location button on the invoice"
+      ],
+      "evidence": {
+        "title": "Location permission denied",
+        "help": "Ledgerleaf will not ask again by itself. Pick your state from the list, or re-allow location from the padlock icon in the address bar.",
+        "permissionChip": "permission: denied",
+        "stateStillSet": "29",
+        "toast": "Location permission denied",
+        "invoiceHint": "Location permission denied. Pick the state from the list.",
+        "successRunBeforeDenial": {
+          "title": "Karnataka (29)",
+          "detail": "12.9716°, 77.5946° · ±35 m · saved just now",
+          "state": "29",
+          "perm": "permission: granted"
+        }
+      }
+    },
+    {
+      "id": "TC5",
+      "name": "Process a large dataset in a Web Worker while the page stays responsive",
+      "pass": true,
+      "steps": [
+        "Choose 1M bills (about 4 million line items, 1M SHA-256 IRNs) and click \"Analyse in worker\"",
+        "Every 100 ms while it runs: type a character, click a button and read the FPS meter",
+        "Repeat with \"Run on main thread\" for comparison"
+      ],
+      "evidence": {
+        "workerResult": "Done in 2.90 s in the background. 40,00,557 line items, and the page kept running.",
+        "longestFrameDuringWorker": "Longest frame since last run: 42 ms (smooth)",
+        "pageRoundTripsWhileRunning": 26,
+        "avgRoundTripMs": 1,
+        "maxRoundTripMs": 6,
+        "minFpsWhileRunning": 60,
+        "charactersTypedDuringRun": 26,
+        "clicksDuringRun": 26,
+        "cachedInSessionStorage": true,
+        "summaryInLocalStorage": {
+          "at": 1794800537630,
+          "mode": "worker",
+          "size": 1000000,
+          "invoices": 1000013,
+          "lines": 4000557,
+          "tax": 321067104372,
+          "elapsedMs": 2904,
+          "ledgerCount": 13
+        },
+        "mainThreadResult": "Done in 0.69 s, but the page was frozen for 691 ms. Compare the longest frame with a worker run.",
+        "mainThreadLongestFrame": "Longest frame since last run: 702 ms (page froze)",
+        "firstPingDuringMainThreadRunMs": 615
+      }
+    }
+  ]
+}
