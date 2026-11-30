@@ -7,7 +7,7 @@ import { LS_KEY } from './domain.js';
 export const DEFAULTS = Object.freeze({
   repName: '',
   windowSize: 6,          // P1: W = 3 + (103 mod 5) = 6
-  spikePct: 40,           // flag a bill this % above the rolling average of the previous W bills
+  spikePct: 100,          // flag a bill this % above the rolling average of the previous W bills (same category)
   bootstrap: 1000,        // resamples per window for the confidence band (worker load)
   eWayLimit: 50000,       // ₹ – consignments above this need an e-way bill
   donutMeasure: 'amount', // amount | count | gst

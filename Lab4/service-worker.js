@@ -21,7 +21,9 @@ const APP_SHELL = [
   './js/session.js',
   './js/geo.js',
   './js/db.js',
-  './js/testdata.js'
+  './js/testdata.js',
+  './js/analysis.js',
+  './worker.js'
 ];
 
 self.addEventListener('install', (event) => {

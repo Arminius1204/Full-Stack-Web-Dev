@@ -15,6 +15,8 @@ import { getTab, updateTab, incrementAdded } from './js/session.js';
 import { esc, fmtDateTime, fmtCompact, debounce, countUp } from './js/ui.js';
 import { CAT } from './js/domain.js';
 
+import { analyse } from './js/analysis.js';
+
 // ?dbv=1 opens the database at version 1 so the v1 → v2 migration can be demonstrated live.
 const DEMO_V1 = new URLSearchParams(location.search).get('dbv') === '1';
 
@@ -313,6 +315,154 @@ async function openDatabase() {
   }
 }
 
+// ------------------------------------------------------------------ Task 6: Web Worker analysis
+const lab = { worker: null, running: false, cancel: null, result: null };
+const ANALYSIS_KEYS = ['windowSize', 'spikePct', 'bootstrap', 'eWayLimit', 'stripPoints'];
+
+function analysisSettings() {
+  const s = state.settings;
+  return { windowSize: s.windowSize, spikePct: s.spikePct, bootstrap: s.bootstrap, eWayLimit: s.eWayLimit, stripPoints: s.stripPoints };
+}
+
+function setProgress(pct, text) {
+  $('#progressBar').style.width = pct + '%';
+  if (text) $('#progressText').textContent = text;
+}
+
+function setRunning(on, label, cls) {
+  lab.running = on;
+  $('#runBtn').disabled = on;
+  $('#cancelBtn').disabled = !on;
+  $('#mainToggle').disabled = on;
+  $('.progress').classList.toggle('running', on);
+  $('#workerChip').textContent = label;
+  $('#workerChip').className = 'chip ' + (cls || (on ? 'warn' : 'ok'));
+}
+
+/** Run P1 in the worker. The reply is wrapped in a Promise (CO2); progress arrives on the way. */
+function runInWorker(settings, onProgress) {
+  return new Promise((resolve, reject) => {
+    if (!('Worker' in window)) { reject(new Error('Web Workers are not supported here.')); return; }
+    if (!lab.worker) lab.worker = new Worker('./worker.js', { type: 'module' });
+    const w = lab.worker;
+    lab.cancel = () => { w.terminate(); lab.worker = null; reject(Object.assign(new Error('Cancelled'), { cancelled: true })); };
+    w.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'progress') onProgress(m);
+      else if (m.type === 'done') { lab.cancel = null; resolve(m.result); }
+      else if (m.type === 'error') { lab.cancel = null; reject(new Error(m.message)); }
+    };
+    w.onerror = (e) => { e.preventDefault(); lab.cancel = null; w.terminate(); lab.worker = null; reject(new Error(e.message || 'Worker failed to load')); };
+    w.postMessage({ type: 'run', settings });
+  });
+}
+
+/** The same analysis on the main thread, for the freeze comparison. */
+async function runOnMain(settings) {
+  const t0 = performance.now();
+  const entries = await db.getAllByTime();
+  const readMs = performance.now() - t0;
+  setProgress(0, `Read ${entries.length.toLocaleString('en-IN')} entries. Now analysing on the main thread: the page will freeze…`);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); // let that text paint
+  const result = analyse(entries, settings, null);                                  // blocks the main thread
+  result.readMs = readMs;
+  return result;
+}
+
+async function runAnalysis({ quiet = false } = {}) {
+  if (lab.running) return;
+  const onMain = $('#mainToggle').checked && !quiet;
+  const settings = analysisSettings();
+  resetFrameStats();
+  setRunning(true, onMain ? 'Main thread busy' : 'Worker running');
+  setProgress(0, onMain ? 'Reading entries…' : 'Starting the worker…');
+  const t0 = performance.now();
+  try {
+    const result = onMain ? await runOnMain(settings) : await runInWorker(settings, (m) => {
+      if (m.phase === 'read') setProgress(2, `Worker read ${m.total.toLocaleString('en-IN')} entries from IndexedDB in ${Math.round(m.readMs)} ms…`);
+      else setProgress(m.pct, `${m.pct}% · ${m.done.toLocaleString('en-IN')} / ${m.total.toLocaleString('en-IN')} entries · ${Math.round(performance.now() - t0)} ms`);
+    });
+    result.mode = onMain ? 'main' : 'worker';
+    result.wallMs = performance.now() - t0;
+    lab.result = result;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    result.longestFrame = frame.longest;
+    setRunning(false, onMain ? 'Main thread done' : 'Worker done');
+    setProgress(100, `${result.n.toLocaleString('en-IN')} entries analysed in ${Math.round(result.analyseMs)} ms ${onMain ? 'on the main thread (the page was frozen)' : 'in the background (the page kept running)'}. W = ${result.W}, B = ${result.B}.`);
+    renderTiming(result);
+    renderAlerts(result);
+    document.dispatchEvent(new CustomEvent('app:analysis', { detail: result }));
+    return result;
+  } catch (err) {
+    if (err.cancelled) {
+      setRunning(false, 'Cancelled', '');
+      setProgress(0, 'Cancelled: worker.terminate() stopped the background thread.');
+    } else {
+      setRunning(false, 'Error', 'bad');
+      setProgress(0, 'Analysis failed: ' + err.message);
+      if (!quiet) toast('Analysis failed', err.message, { type: 'error' });
+    }
+  }
+}
+
+function renderTiming(r) {
+  const tr = $(`#timingTable tr[data-mode="${r.mode}"]`);
+  const cells = tr.querySelectorAll('td');
+  cells[1].textContent = r.n.toLocaleString('en-IN');
+  cells[2].textContent = Math.round(r.readMs) + ' ms';
+  cells[3].textContent = Math.round(r.analyseMs) + ' ms';
+  cells[4].textContent = Math.round(r.longestFrame) + ' ms';
+  tr.className = r.longestFrame > 200 ? 'bad' : 'good';
+}
+
+function renderAlerts(r) {
+  const box = $('#alerts');
+  const items = [];
+  if (r.eway) {
+    const top = r.ewayList.slice(0, 3).map((e) => `${esc(e.shop)} ${fmtCompact(e.total)}`).join(', ');
+    items.push(`<div class="alert eway"><span class="ico">₹</span><div><b>${r.eway.toLocaleString('en-IN')} bill${r.eway === 1 ? '' : 's'} need an e-way bill</b><p>Bill + GST above ${fmtCompact(r.eWayLimit)}. Latest: ${top}.</p></div></div>`);
+  }
+  if (r.spikes) {
+    const s = r.spikeList[0];
+    items.push(`<div class="alert spike"><span class="ico">↑</span><div><b>${r.spikes.toLocaleString('en-IN')} spike${r.spikes === 1 ? '' : 's'} vs the rolling average</b><p>More than ${r.spikePct}% above the last ${r.W} bills in the same category. Latest: ${esc(s.shop)} ${fmtCompact(s.amount)} vs avg ${fmtCompact(s.avg)}.</p></div></div>`);
+  }
+  if (r.pendingLoc) items.push(`<div class="alert spike"><span class="ico">⌖</span><div><b>${r.pendingLoc} entr${r.pendingLoc === 1 ? 'y' : 'ies'} with location pending</b><p>Open them in the list and tap “Add location”.</p></div></div>`);
+  if (!items.length && r.n) items.push(`<div class="alert ok"><span class="ico">✓</span><div><b>No alerts</b><p>No spikes or e-way bills in ${r.n.toLocaleString('en-IN')} entries.</p></div></div>`);
+  box.innerHTML = items.join('');
+  countUp($('#statFlags'), r.spikes + r.eway);
+  $('#statFlagsFoot').textContent = `${r.spikes} spikes · ${r.eway} e-way`;
+}
+
+// FPS meter: shows whether the main thread is free while the analysis runs
+const frame = { last: performance.now(), frames: 0, windowStart: performance.now(), longest: 0, history: [] };
+function resetFrameStats() { frame.longest = 0; frame.last = performance.now(); }
+function fpsLoop(now) {
+  const delta = now - frame.last;
+  frame.last = now; frame.frames++;
+  if (delta > frame.longest && document.visibilityState === 'visible') frame.longest = delta;
+  if (now - frame.windowStart >= 500) {
+    const fps = Math.min(60, Math.round((frame.frames * 1000) / (now - frame.windowStart)));
+    frame.frames = 0; frame.windowStart = now;
+    const el = $('#fpsValue'); el.textContent = fps; el.classList.toggle('low', fps < 30);
+    frame.history.push(fps); if (frame.history.length > 40) frame.history.shift();
+    $('#fpsGraph').innerHTML = frame.history.map((f) => `<i class="${f < 30 ? 'low' : ''}" style="height:${Math.max(4, (f / 60) * 100)}%"></i>`).join('');
+    $('#longestFrame').textContent = `Longest frame since the last run started: ${Math.round(frame.longest)} ms ${frame.longest > 200 ? '(page froze)' : frame.longest > 50 ? '(small hitch)' : '(smooth)'}`;
+  }
+  requestAnimationFrame(fpsLoop);
+}
+
+function bindWorker() {
+  $('#runBtn').addEventListener('click', () => runAnalysis());
+  $('#cancelBtn').addEventListener('click', () => { if (lab.cancel) lab.cancel(); });
+  let clicks = 0;
+  $('#clickTest').addEventListener('click', () => { clicks++; $('#clickCount').textContent = clicks; });
+  requestAnimationFrame(fpsLoop);
+  // the chain: new / edited / deleted entries and analysis settings re-run the worker
+  const rerun = debounce(() => runAnalysis({ quiet: true }), 700);
+  document.addEventListener('app:entries-changed', rerun);
+  document.addEventListener('app:settings', (e) => { if (e.detail.changed.some((k) => ANALYSIS_KEYS.includes(k))) rerun(); });
+}
+
 // ------------------------------------------------------------------ Task 4: Geolocation
 function renderLocation(mode, title, detail) {
   const panel = $('#locPanel');
@@ -582,7 +732,7 @@ function bindSettings() {
     state.settings = resetSettings();
     paintChip('Reset to defaults', 'warn');
     settingsChanged(prev, state.settings, 'reset');
-    toast('Settings reset', 'Window W = 6, spike 40 %, leaf palette.');
+    toast('Settings reset', 'Window W = 6, spike 100 %, leaf palette.');
   });
 
   // Another tab saved settings → pick them up here (storage event).
@@ -724,12 +874,17 @@ async function boot() {
   bindDraft();
   bindGeo();
   bindEntries();
+  bindWorker();
   bindNav();
   bindNetwork();
   bindInstall();
   initMotion();
   window.addEventListener('db-versionchange', () => banner('The database was upgraded in another tab. <b>Reload this page</b> to keep saving.', false));
-  if (await openDatabase()) { await renderEntries(); await renderCounts(); }
+  if (await openDatabase()) {
+    await renderEntries();
+    const { total } = await renderCounts();
+    if (total) runAnalysis({ quiet: true }); // previously stored entries are analysed and drawn on load
+  }
   await registerServiceWorker();
 }
 
