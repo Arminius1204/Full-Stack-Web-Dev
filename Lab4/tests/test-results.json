@@ -1,0 +1,325 @@
+{
+  "ranAt": "2026-11-30T12:16:06.390Z",
+  "browser": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  "R": 103,
+  "results": [
+    {
+      "id": "TC1",
+      "name": "App shell, manifest and Service Worker (PWA)",
+      "pass": true,
+      "steps": [
+        "Load the app on http://localhost twice",
+        "Check the service worker state, the cache name and its contents, the manifest fields, and the online badge"
+      ],
+      "checks": {
+        "service worker activated": true,
+        "page controlled": true,
+        "cache is gst-103-v1": true,
+        "shell incl. worker.js cached": true,
+        "manifest complete": true,
+        "badge says Online": true
+      },
+      "evidence": {
+        "swState": "activated",
+        "caches": [
+          "gst-103-v1"
+        ],
+        "cachedFiles": 25,
+        "manifest": {
+          "name": "Ledgerleaf Field Companion",
+          "short_name": "Field GST",
+          "start_url": "./index.html",
+          "display": "standalone",
+          "theme_color": "#173326",
+          "background_color": "#f4eee0",
+          "icons": 4
+        },
+        "badge": "Online"
+      }
+    },
+    {
+      "id": "TC2",
+      "name": "Local Storage settings change the analysis and the drawing",
+      "pass": true,
+      "steps": [
+        "Save W = 9, palette = high contrast, donut measure = count",
+        "Wait for the worker to re-run and the canvas to redraw",
+        "Reset Settings"
+      ],
+      "checks": {
+        "saved as one JSON object": true,
+        "worker re-ran with W = 9": true,
+        "canvas colours changed": true,
+        "donut now by entry count": true,
+        "reset restores defaults": true
+      },
+      "evidence": {
+        "pixelBefore": "79,122,58",
+        "pixelAfter": "0,114,178",
+        "progressAfter": "5,302 entries analysed in 1840 ms in the background (the page kept running). W = 9, B = 1000.",
+        "storedSettings": {
+          "repName": "Akshat",
+          "windowSize": 9,
+          "spikePct": 100,
+          "bootstrap": 1000,
+          "eWayLimit": 50000,
+          "donutMeasure": "count",
+          "palette": "contrast",
+          "stripPoints": 120,
+          "defaultCategory": "groceries",
+          "highAccuracy": true,
+          "theme": "auto"
+        },
+        "afterReset": {
+          "ls": null,
+          "w": "6",
+          "progress": "5,302 entries analysed in 1437 ms in the background (the page kept running). W = 6, B = 1000."
+        }
+      }
+    },
+    {
+      "id": "TC3",
+      "name": "Session Storage: draft autosave every 5 s, survives refresh, gone after closing the tab",
+      "pass": true,
+      "steps": [
+        "Type a draft, then wait 5.6 s without typing",
+        "Refresh the tab",
+        "Open a second tab",
+        "Close the first tab and open a new one"
+      ],
+      "checks": {
+        "timer re-saved without input": true,
+        "draft restored after refresh": true,
+        "same tab id after refresh": true,
+        "second tab has its own empty draft": true,
+        "draft gone after closing the tab": true
+      },
+      "evidence": {
+        "savedAt1": 1796040902401,
+        "savedAt2": 1796040905897,
+        "autosaveGapMs": 3496,
+        "tabA": "TAB-25FX0",
+        "restored": "Sri Lakshmi Traders",
+        "chip": "Draft saved 6 s ago",
+        "tabB": "TAB-FDD71",
+        "tabAfterClose": "TAB-U5HG6",
+        "entriesAddedCounterA": 3
+      }
+    },
+    {
+      "id": "TC4",
+      "name": "Geolocation: three error codes, manual entry and \"location pending\"",
+      "pass": true,
+      "steps": [
+        "Deny the permission and tap Get location (code 1)",
+        "Allow it but give no position (code 2)",
+        "Make the request time out (code 3, simulated)",
+        "Save one entry with manual coordinates and one with no location"
+      ],
+      "checks": {
+        "success shows accuracy in metres": true,
+        "watchPosition updates and moves": true,
+        "code 1 message": true,
+        "code 2 message": true,
+        "code 3 message": true,
+        "three different messages": true,
+        "manual entry saved": true,
+        "pending entry saved": true
+      },
+      "evidence": {
+        "success": "Accuracy ±18 m · GPS fix · 15 s ago",
+        "tracking": {
+          "btn": "Stop tracking",
+          "count": "3 (moved 142 m)",
+          "title": "12.93680°, 77.62710°"
+        },
+        "denied": "Location permission denied – You blocked location for this app. Enter the coordinates manually or save the entry as \"location pending\". To allow it again, use the padlock icon in the address bar.",
+        "unavailable": "Position unavailable",
+        "timeout": "Location timed out (simulated)",
+        "manual": {
+          "id": 5304,
+          "lat": 12.9279,
+          "lon": 77.6271
+        },
+        "pending": {
+          "id": 5305,
+          "status": "pending"
+        }
+      }
+    },
+    {
+      "id": "TC5",
+      "name": "IndexedDB gst_103: v2 migration, CRUD, IDBKeyRange queries, P3 test data",
+      "pass": true,
+      "steps": [
+        "Open ?dbv=1 (database version 1, timestamp index only) and save an entry",
+        "Reload normally: onupgradeneeded migrates to version 2",
+        "Add, edit and delete entries through the form and list",
+        "Generate 5,300 test entries in one transaction",
+        "Filter by last 7 days (timestamp index + IDBKeyRange.bound) and by category (category index + IDBKeyRange.only)"
+      ],
+      "checks": {
+        "v1 had only the timestamp index": true,
+        "v1 record had no gstAmount": true,
+        "now version 2 with category + syncState indexes": true,
+        "migration back-filled gstAmount and syncState": true,
+        "add worked": true,
+        "edit worked": true,
+        "delete worked": true,
+        "P3 = 5,300 written": true,
+        "date query uses IDBKeyRange.bound": true,
+        "category query uses IDBKeyRange.only": true
+      },
+      "evidence": {
+        "v1": {
+          "version": 1,
+          "indexes": [
+            "timestamp"
+          ],
+          "count": 0
+        },
+        "v2": {
+          "version": 2,
+          "indexes": [
+            "category",
+            "syncState",
+            "timestamp"
+          ],
+          "count": 1
+        },
+        "upgradeToast": "Database upgraded v1 → v2 | Synced",
+        "migratedRecord": {
+          "gstAmount": 372.5,
+          "syncState": "synced"
+        },
+        "addedId": 2,
+        "editedBill": 46200,
+        "editedGst": 8316,
+        "deletedId": 3,
+        "generate": "5,300 entries written in one transaction in 646 ms (generated in 6 ms) around 12.9368, 77.6271.",
+        "countAfterGenerate": 5302,
+        "last7Days": "Query: timestamp index · IDBKeyRange.bound(24 Nov, 12:00 am, 30 Nov, 05:44 pm) · 393 matches · showing 50",
+        "category": "Query: category index · IDBKeyRange.only(\"electricals\") · 638 matches · showing 50",
+        "filterKeptInSession": {
+          "range": "all",
+          "category": "",
+          "q": "",
+          "from": "",
+          "to": ""
+        }
+      }
+    },
+    {
+      "id": "TC6",
+      "name": "P1 rolling statistics in a Web Worker vs the main thread (P3 records)",
+      "pass": true,
+      "steps": [
+        "Analyse 5,302 entries in the worker; every ~60 ms click a button and time a DevTools round trip",
+        "Start again and press Cancel (terminate)",
+        "Turn on \"Run on main thread\" and run the same code"
+      ],
+      "checks": {
+        "progress screenshot taken mid-run": true,
+        "page answered during worker run": true,
+        "cancel terminated the worker": true,
+        "main thread froze the page": true,
+        "worker kept frames short": true
+      },
+      "evidence": {
+        "worker": {
+          "entries": "5,302",
+          "read": "67 ms",
+          "analyse": "1400 ms",
+          "longestFrame": "7 ms"
+        },
+        "main": {
+          "entries": "5,302",
+          "read": "87 ms",
+          "analyse": "616 ms",
+          "longestFrame": "625 ms"
+        },
+        "probesDuringWorker": 24,
+        "maxProbeMs": 5,
+        "avgProbeMs": 2,
+        "probeWaitDuringMainRunMs": 456,
+        "cancelText": "Cancelled: worker.terminate() stopped the background thread."
+      }
+    },
+    {
+      "id": "TC7",
+      "name": "Canvas donut (P2) with P1 highlights: hit-testing, devicePixelRatio, PNG export",
+      "pass": true,
+      "steps": [
+        "Hover the first donut slice",
+        "Click it to list matching entries",
+        "Export PNG",
+        "Open on a 2.625× phone screen"
+      ],
+      "checks": {
+        "hover shows tooltip": true,
+        "click lists category entries via IDBKeyRange.only": true,
+        "PNG exported with toBlob": true,
+        "canvas backing store scaled by DPR": true
+      },
+      "evidence": {
+        "tooltip": "Groceries & staples · 5% GST | 1,699 entries · ₹1.28 Cr billed | GST ₹6.38 L | Latest 6-bill avg ₹6,845 (min ₹3,171, max ₹10,552) | ▲ 130 spikes · 11 e-way | Click to list these entries",
+        "matches": "Groceries & staples: 1,699 entries (newest 60)",
+        "exportedFile": "gst-103-donut-2026-11-30.png",
+        "dpr": {
+          "dpr": 2.625,
+          "cssWidth": 342,
+          "cssHeight": 778,
+          "backingWidth": 898,
+          "backingHeight": 2042
+        }
+      }
+    },
+    {
+      "id": "TC8",
+      "name": "Whole chain offline, sync on reconnect, cache bump to gst-103-v2",
+      "pass": true,
+      "steps": [
+        "Stop the server and set the network offline; reload",
+        "Add an entry (Geolocation fails → location pending)",
+        "Check IndexedDB, the worker re-run and the canvas",
+        "Go back online: the queue syncs",
+        "Serve service-worker.js with CACHE_VERSION v2, reload"
+      ],
+      "checks": {
+        "app shell loaded offline": true,
+        "geolocation fell back": true,
+        "entry saved to IndexedDB offline": true,
+        "worker re-ran and canvas updated": true,
+        "queued entry synced when online": true,
+        "old cache deleted, v2 active": true
+      },
+      "evidence": {
+        "offlineLoad": {
+          "title": "Ledgerleaf Field Companion · GST sales on the road",
+          "badge": "Offline",
+          "online": false,
+          "controlled": true,
+          "entries": 50
+        },
+        "offlineGeo": "Position unavailable",
+        "offlineEntry": {
+          "id": 5306,
+          "sync": "pending",
+          "location": "pending"
+        },
+        "chartBefore": "· 5,303 entries · slices by bill amount",
+        "chartAfter": "· 5,305 entries · slices by bill amount",
+        "alerts": "38 bills need an e-way bill | 396 spikes vs the rolling average | 2 entries with location pending",
+        "syncChipOffline": "2 waiting",
+        "syncedAfterReconnect": "synced",
+        "cachesBefore": [
+          "gst-103-v1"
+        ],
+        "cachesAfter": [
+          "gst-103-v2"
+        ]
+      }
+    }
+  ],
+  "consoleMessages": []
+}
