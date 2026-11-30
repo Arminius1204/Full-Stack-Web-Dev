@@ -17,6 +17,8 @@ import { CAT } from './js/domain.js';
 
 import { analyse } from './js/analysis.js';
 import { DonutChart } from './js/chart.js';
+import { flushQueue, lastSync } from './js/sync.js';
+import { fmtBytes } from './js/ui.js';
 import { PALETTES } from './js/domain.js';
 
 // ?dbv=1 opens the database at version 1 so the v1 → v2 migration can be demonstrated live.
@@ -509,6 +511,56 @@ function bindChart() {
   });
 }
 
+// ------------------------------------------------------------------ Task 8: offline queue + storage
+async function renderSync(result) {
+  const pending = await db.countSync('pending');
+  const chip = $('#syncChip');
+  chip.textContent = pending ? `${pending} waiting` : 'all synced';
+  chip.className = 'chip ' + (pending ? (navigator.onLine ? 'warn' : 'bad') : 'ok');
+  if (result && result.error) $('#syncText').textContent = `Last attempt failed: ${result.error}`;
+  else if (!navigator.onLine && pending) $('#syncText').textContent = `${pending} entr${pending === 1 ? 'y is' : 'ies are'} saved on this phone and will be sent when you're back online.`;
+  else $('#syncText').textContent = 'Entries you save are queued and sent to the head-office endpoint (/api/sync) when you\'re online.';
+  const last = lastSync();
+  $('#syncLast').textContent = last ? `Last sync: ${fmtDateTime(last.at)} · ${last.sent} entr${last.sent === 1 ? 'y' : 'ies'} sent.` : 'Nothing synced yet.';
+  renderCounts();
+}
+
+async function syncNow(manual) {
+  const r = await flushQueue();
+  if (r.sent) { toast('Synced', `${r.sent} entr${r.sent === 1 ? 'y' : 'ies'} sent to head office.`); renderEntries(); }
+  else if (manual && r.skipped === 'offline') toast('Still offline', 'Entries will sync automatically when the connection returns.', { type: 'warn' });
+  else if (manual && r.error) toast('Sync failed', r.error, { type: 'error' });
+  else if (manual) toast('Nothing to sync', 'Every entry is already at head office.');
+  renderSync(r);
+}
+
+async function renderStorage() {
+  if (!navigator.storage || !navigator.storage.estimate) { $('#storageText').textContent = 'navigator.storage.estimate is not supported in this browser.'; $('#persistBtn').hidden = true; return; }
+  try {
+    const { usage = 0, quota = 0 } = await navigator.storage.estimate();
+    const pct = quota ? (usage / quota) * 100 : 0;
+    $('#storageBar').style.width = Math.max(1, pct).toFixed(2) + '%';
+    $('#storageText').textContent = `Using ${fmtBytes(usage)} of about ${fmtBytes(quota)} (${pct < 0.01 ? '<0.01' : pct.toFixed(2)}%). This covers IndexedDB, Cache Storage and the Service Worker.`;
+    const persisted = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+    $('#persistText').textContent = persisted ? 'Protected: the browser will not clear this data when space runs low.' : 'Not protected yet: the browser may clear it if the phone runs out of space.';
+    $('#persistBtn').disabled = persisted;
+  } catch (err) { $('#storageText').textContent = 'Could not measure storage: ' + err.message; }
+}
+
+function bindSync() {
+  $('#syncBtn').addEventListener('click', () => syncNow(true));
+  document.addEventListener('app:online', () => syncNow(false));
+  window.addEventListener('offline', () => renderSync());
+  document.addEventListener('app:entries-changed', debounce(() => { if (navigator.onLine) syncNow(false); else renderSync(); renderStorage(); }, 400));
+  $('#persistBtn').addEventListener('click', async () => {
+    try {
+      const ok = await navigator.storage.persist();
+      toast(ok ? 'Data protected' : 'Browser said no', ok ? 'Entries will not be cleared automatically.' : 'The browser decides this from how often you use the app. Installing it usually helps.', { type: ok ? '' : 'warn' });
+      renderStorage();
+    } catch (err) { toast('Could not request protection', err.message, { type: 'error' }); }
+  });
+}
+
 // ------------------------------------------------------------------ Task 4: Geolocation
 function renderLocation(mode, title, detail) {
   const panel = $('#locPanel');
@@ -922,6 +974,7 @@ async function boot() {
   bindEntries();
   bindWorker();
   bindChart();
+  bindSync();
   bindNav();
   bindNetwork();
   bindInstall();
@@ -931,8 +984,10 @@ async function boot() {
     await renderEntries();
     const { total } = await renderCounts();
     if (total) runAnalysis({ quiet: true }); // previously stored entries are analysed and drawn on load
+    syncNow(false);
   }
   await registerServiceWorker();
+  renderStorage();
 }
 
 boot();
