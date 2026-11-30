@@ -3,7 +3,7 @@
    install  → pre-cache the app shell (every file the page needs, worker.js included)
    activate → delete every older gst-103-* cache, then take control of open pages
    fetch    → app shell cache-first, Google Fonts stale-while-revalidate, /api/* network only */
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2'; // bumped from v1: activate deletes gst-103-v1
 const CACHE_NAME = `gst-103-${CACHE_VERSION}`;
 
 const APP_SHELL = [
