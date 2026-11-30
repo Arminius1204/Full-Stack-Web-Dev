@@ -38,7 +38,7 @@ const state = {
 };
 
 // ------------------------------------------------------------------ Task 5: IndexedDB entries
-const list = { offset: 0, pageSize: 50, total: 0 };
+const list = { offset: 0, pageSize: 50, total: 0, seq: 0 };
 
 function currentFilter() {
   const f = (getTab() || {}).filter || {};
@@ -90,8 +90,10 @@ function rowHTML(e, flashId) {
 async function renderEntries({ append = false, flashId = null } = {}) {
   if (!append) list.offset = 0;
   const f = currentFilter();
+  const seq = ++list.seq; // a slower, older query must not overwrite a newer one
   try {
     const res = await db.queryEntries({ ...filterToQuery(f), offset: list.offset, limit: list.pageSize });
+    if (seq !== list.seq) return;
     list.total = res.total;
     const body = $('#entriesBody');
     const html = res.rows.map((r) => rowHTML(r, flashId)).join('');
@@ -628,6 +630,11 @@ function toggleTracking() {
     $('#trackCount').textContent = `${state.trackUpdates} (moved ${moved} m)`;
     renderLocation(); autosave('tracking');
   }, (err) => {
+    if (err.code !== 'PERMISSION_DENIED') {
+      // walking under a flyover or into a basement: keep watching, the next fix will arrive
+      renderLocation('tracking', 'Tracking… signal lost', `${err.title}. Still watching; the last good fix is kept.`);
+      return;
+    }
     if (state.watchId != null) { stopTracking(state.watchId); state.watchId = null; }
     btn.setAttribute('aria-pressed', 'false'); btn.textContent = 'Start tracking';
     onGeoError(err);
