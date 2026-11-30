@@ -4,13 +4,106 @@
    Geolocation → entry form (draft in Session Storage) → IndexedDB → Web Worker (P1)
    → Canvas (P2), with Local Storage settings shaping the worker and the canvas,
    and the Service Worker caching all of it for offline use. */
-import { $, $$, toast, initMotion } from './js/ui.js';
-import { CATEGORIES } from './js/domain.js';
+import { $, $$, toast, banner, initMotion } from './js/ui.js';
+import { CATEGORIES, LS_KEY } from './js/domain.js';
+import { loadSettings, saveSettings, resetSettings, storageAvailable, DEFAULTS } from './js/settings.js';
 
 const state = {
   swReg: null,
-  installEvent: null
+  installEvent: null,
+  settings: null
 };
+
+// ------------------------------------------------------------------ Task 2: Local Storage settings
+const mql = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = state.settings.theme;
+  const dark = t === 'dark' || (t === 'auto' && mql.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('meta[name="theme-color"]').content = dark ? '#0e1a14' : '#173326';
+}
+
+function fillSettingsForm() {
+  const f = $('#settingsForm');
+  const s = state.settings;
+  for (const k of Object.keys(DEFAULTS)) {
+    const el = f.elements[k];
+    if (!el) continue;
+    if (el.type === 'checkbox') el.checked = !!s[k]; else el.value = s[k];
+  }
+  $('#wLabel').textContent = s.windowSize;
+  $('#welcomeLine').textContent = s.repName ? `${s.repName}'s GST field companion` : 'GST field companion for sales reps visiting shops';
+}
+
+function readSettingsForm() {
+  const f = $('#settingsForm');
+  const out = {};
+  for (const k of Object.keys(DEFAULTS)) {
+    const el = f.elements[k];
+    if (!el) continue;
+    out[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
+  }
+  return out;
+}
+
+/** Tells every consumer (form, worker, canvas) which settings changed. */
+function settingsChanged(prev, next, source) {
+  const changed = Object.keys(next).filter((k) => prev[k] !== next[k]);
+  if (changed.includes('theme')) applyTheme();
+  fillSettingsForm();
+  document.dispatchEvent(new CustomEvent('app:settings', { detail: { settings: next, changed, source } }));
+}
+
+function bindSettings() {
+  const loaded = loadSettings();
+  state.settings = loaded.settings;
+  if (loaded.error) toast('Settings reset', loaded.error, { type: 'warn' });
+  if (!storageAvailable()) banner('Local Storage is blocked (private mode or site data disabled). Settings will be forgotten when you close this page.');
+  applyTheme(); fillSettingsForm();
+  const chip = $('#settingsChip');
+  const paintChip = (txt, cls) => { chip.textContent = txt; chip.className = 'chip ' + (cls || ''); };
+  paintChip(loaded.stored ? 'Loaded from Local Storage' : 'Defaults', loaded.stored ? 'ok' : '');
+
+  $('#settingsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget;
+    const bad = [...f.querySelectorAll('input[type=number]')].filter((el) => !el.checkValidity());
+    f.querySelectorAll('.invalid').forEach((el) => el.classList.remove('invalid'));
+    if (bad.length) {
+      bad.forEach((el) => el.classList.add('invalid'));
+      toast('Check the highlighted settings', `${bad[0].closest('label').querySelector('span').textContent} must be between ${bad[0].min} and ${bad[0].max}.`, { type: 'error' });
+      return;
+    }
+    const prev = state.settings;
+    try {
+      state.settings = await saveSettings(readSettingsForm());
+      paintChip('Saved · just now', 'ok');
+      settingsChanged(prev, state.settings, 'form');
+      toast('Settings saved', 'Analysis and chart will use them straight away.');
+    } catch (err) {
+      paintChip('Not saved', 'bad');
+      toast('Could not save settings', err.message, { type: 'error' });
+    }
+  });
+
+  $('#resetSettings').addEventListener('click', () => {
+    const prev = state.settings;
+    state.settings = resetSettings();
+    paintChip('Reset to defaults', 'warn');
+    settingsChanged(prev, state.settings, 'reset');
+    toast('Settings reset', 'Window W = 6, spike 40 %, leaf palette.');
+  });
+
+  // Another tab saved settings → pick them up here (storage event).
+  window.addEventListener('storage', (e) => {
+    if (e.key !== LS_KEY) return;
+    const prev = state.settings;
+    state.settings = loadSettings().settings;
+    paintChip('Updated from another tab', 'ok');
+    settingsChanged(prev, state.settings, 'other-tab');
+  });
+  mql.addEventListener && mql.addEventListener('change', () => { if (state.settings.theme === 'auto') applyTheme(); });
+}
 
 // ------------------------------------------------------------------ Task 1: PWA shell
 function setNetworkBadge() {
@@ -117,9 +210,13 @@ function bindNav() {
     burger.setAttribute('aria-expanded', String(open));
   });
   $$('.nav a').forEach((a) => a.addEventListener('click', () => { document.body.classList.remove('nav-open'); burger.setAttribute('aria-expanded', 'false'); }));
-  $('#themeToggle').addEventListener('click', () => {
+  $('#themeToggle').addEventListener('click', async () => {
     const dark = document.documentElement.dataset.theme === 'dark';
-    document.documentElement.dataset.theme = dark ? 'light' : 'dark';
+    const prev = state.settings;
+    try {
+      state.settings = await saveSettings({ ...prev, theme: dark ? 'light' : 'dark' });
+      settingsChanged(prev, state.settings, 'toggle');
+    } catch (err) { toast('Theme not saved', err.message, { type: 'error' }); }
   });
 }
 
@@ -132,6 +229,7 @@ function fillCategorySelects() {
 
 async function boot() {
   fillCategorySelects();
+  bindSettings();
   bindNav();
   bindNetwork();
   bindInstall();
