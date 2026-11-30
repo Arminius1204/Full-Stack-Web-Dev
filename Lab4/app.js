@@ -9,6 +9,14 @@ import { CATEGORIES, LS_KEY, gstFor } from './js/domain.js';
 import { loadSettings, saveSettings, resetSettings, storageAvailable, DEFAULTS } from './js/settings.js';
 import { AUTOSAVE_SECONDS, loadDraft, saveDraft, clearDraft, initTab } from './js/session.js';
 import { getPosition, startTracking, stopTracking, haversine, permissionState, validCoords } from './js/geo.js';
+import * as db from './js/db.js';
+import { generateEntries, TEST_COUNT } from './js/testdata.js';
+import { getTab, updateTab, incrementAdded } from './js/session.js';
+import { esc, fmtDateTime, fmtCompact, debounce, countUp } from './js/ui.js';
+import { CAT } from './js/domain.js';
+
+// ?dbv=1 opens the database at version 1 so the v1 → v2 migration can be demonstrated live.
+const DEMO_V1 = new URLSearchParams(location.search).get('dbv') === '1';
 
 const state = {
   swReg: null,
@@ -22,6 +30,288 @@ const state = {
   trackUpdates: 0,
   lastGeoError: null
 };
+
+// ------------------------------------------------------------------ Task 5: IndexedDB entries
+const list = { offset: 0, pageSize: 50, total: 0 };
+
+function currentFilter() {
+  const f = (getTab() || {}).filter || {};
+  return { range: f.range || 'all', category: f.category || '', q: f.q || '', from: f.from || '', to: f.to || '' };
+}
+
+function filterToQuery(f) {
+  const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
+  let from = null, to = null;
+  if (f.range === 'today') { from = dayStart(Date.now()); to = Date.now() + 1; }
+  else if (f.range === '7' || f.range === '30') { from = dayStart(Date.now() - (Number(f.range) - 1) * 86400000); to = Date.now() + 1; }
+  else if (f.range === 'custom' && (f.from || f.to)) {
+    from = f.from ? new Date(f.from + 'T00:00:00').getTime() : 0;
+    to = f.to ? new Date(f.to + 'T23:59:59.999').getTime() : Date.now() + 1;
+  }
+  return { from, to, category: f.category, q: f.q };
+}
+
+const ICON = {
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m14 6 4 4"/></svg>',
+  del: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+  pin: '<svg viewBox="0 0 24 24"><circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6.3-7-11a7 7 0 0 1 14 0c0 4.7-7 11-7 11z"/></svg>'
+};
+const PALETTE_OF = () => (window.__palette || ['#4f7a3a', '#c6e35a', '#2f6f73', '#e3a83b', '#8a6bbd', '#d4553a']);
+
+function rowHTML(e, flashId) {
+  const cat = CAT[e.category] || { label: e.category, rate: 0 };
+  const color = PALETTE_OF()[CATEGORIES.findIndex((c) => c.key === e.category)] || '#999';
+  const loc = e.lat != null
+    ? `${e.lat.toFixed(4)}, ${e.lon.toFixed(4)}${e.accuracy ? ` ±${e.accuracy} m` : ' (manual)'}`
+    : '<span class="pill locpending">location pending</span>';
+  const sync = { pending: '<span class="pill pending">waiting</span>', synced: '<span class="pill synced">synced</span>', local: '<span class="pill local">test</span>' }[e.syncState] || '–';
+  return `<tr data-id="${e.id}" class="${e.id === flashId ? 'flash' : ''}">
+    <td data-l="when">${fmtDateTime(e.timestamp)}</td>
+    <td data-l="shop">${esc(e.shopName)}${e.notes ? `<span class="notes">${esc(e.notes)}</span>` : ''}</td>
+    <td data-l="cat"><span class="cat-dot" style="background:${color}"></span>${esc(cat.label)} · ${cat.rate}%</td>
+    <td data-l="bill" class="num">${fmtINR(e.billAmount)}</td>
+    <td data-l="gst" class="num">${fmtINR(e.gstAmount ?? gstFor(e.billAmount, e.category))}</td>
+    <td data-l="loc">${loc}</td>
+    <td data-l="sync">${sync}</td>
+    <td data-l="act"><div class="row-actions">
+      ${e.lat == null ? `<button type="button" data-act="locate" title="Add location">${ICON.pin}<span class="lbl">Add location</span></button>` : ''}
+      <button type="button" data-act="edit" title="Edit" aria-label="Edit entry ${e.id}">${ICON.edit}<span class="lbl">Edit</span></button>
+      <button type="button" data-act="delete" class="del" title="Delete" aria-label="Delete entry ${e.id}">${ICON.del}<span class="lbl">Delete</span></button>
+    </div></td>
+  </tr>`;
+}
+
+async function renderEntries({ append = false, flashId = null } = {}) {
+  if (!append) list.offset = 0;
+  const f = currentFilter();
+  try {
+    const res = await db.queryEntries({ ...filterToQuery(f), offset: list.offset, limit: list.pageSize });
+    list.total = res.total;
+    const body = $('#entriesBody');
+    const html = res.rows.map((r) => rowHTML(r, flashId)).join('');
+    if (append) body.insertAdjacentHTML('beforeend', html); else body.innerHTML = html;
+    const shown = list.offset + res.rows.length;
+    $('#entriesEmpty').hidden = res.total > 0;
+    $('#entriesTable').hidden = res.total === 0;
+    if (res.total === 0 && (f.range !== 'all' || f.category || f.q)) {
+      $('#entriesEmpty h3').textContent = 'Nothing matches this filter';
+      $('#entriesEmpty p').textContent = 'Try a wider date range or another category.';
+    } else {
+      $('#entriesEmpty h3').textContent = 'No entries yet';
+      $('#entriesEmpty p').textContent = 'Record your first sale above, or generate test data.';
+    }
+    $('#moreBtn').hidden = shown >= res.total;
+    $('#queryInfo').textContent = `Query: ${res.plan} · ${res.total.toLocaleString('en-IN')} match${res.total === 1 ? '' : 'es'} · showing ${shown.toLocaleString('en-IN')}`;
+  } catch (err) {
+    $('#queryInfo').textContent = 'Query failed: ' + err.message;
+    toast('Could not read entries', err.message, { type: 'error' });
+  }
+}
+
+async function renderCounts() {
+  const [total, pending] = await Promise.all([db.countAll(), db.countSync('pending')]);
+  countUp($('#statTotal'), total);
+  countUp($('#statPending'), pending);
+  $('#statPendingFoot').textContent = pending ? (navigator.onLine ? 'syncing when possible' : 'will sync when online') : 'all caught up';
+  try { $('#shopList').innerHTML = (await db.recentShops()).map((n) => `<option value="${esc(n)}">`).join(''); } catch (_) { /* ignore */ }
+  return { total, pending };
+}
+
+function entriesChanged(detail) {
+  renderCounts();
+  document.dispatchEvent(new CustomEvent('app:entries-changed', { detail }));
+}
+
+function validateEntryForm() {
+  const f = $('#entryForm');
+  const errors = [];
+  const mark = (name, msg) => {
+    const el = f.elements[name]; el.classList.add('invalid');
+    const hint = f.querySelector(`[data-hint="${name}"]`);
+    if (hint) { hint.textContent = msg; hint.className = 'hint bad'; }
+    errors.push(msg);
+  };
+  f.querySelectorAll('.invalid').forEach((el) => el.classList.remove('invalid'));
+  f.querySelectorAll('.hint[data-hint]').forEach((h) => { h.textContent = ''; h.className = 'hint'; });
+  const shop = f.elements.shopName.value.trim();
+  if (shop.length < 2) mark('shopName', 'Enter the shop name (at least 2 characters).');
+  const amt = Number(f.elements.billAmount.value);
+  if (!f.elements.billAmount.value || !Number.isFinite(amt) || amt <= 0) mark('billAmount', 'Bill amount must be more than ₹0.');
+  else if (amt > 10000000) mark('billAmount', 'That is over ₹1 crore. Check the amount.');
+  if (!CAT[f.elements.category.value]) mark('category', 'Pick a GST category.');
+  const m = readManual();
+  if (!$('#manualFields').hidden && m.filled && !m.ok) {
+    f.elements.manualLat.classList.add('invalid'); f.elements.manualLon.classList.add('invalid');
+    errors.push('Manual coordinates are out of range (lat −90…90, lon −180…180).');
+  }
+  return errors;
+}
+
+async function saveEntry(e) {
+  e.preventDefault();
+  const errors = validateEntryForm();
+  if (errors.length) { toast('Entry not saved', errors[0], { type: 'error' }); return; }
+  const f = $('#entryForm');
+  const loc = state.location;
+  const amount = Math.round(Number(f.elements.billAmount.value) * 100) / 100;
+  const category = f.elements.category.value;
+  const entry = {
+    shopName: f.elements.shopName.value.trim(),
+    billAmount: amount,
+    category,
+    notes: f.elements.notes.value.trim(),
+    lat: loc ? +loc.lat.toFixed(6) : null,
+    lon: loc ? +loc.lon.toFixed(6) : null,
+    accuracy: loc ? loc.accuracy : null,
+    locationStatus: loc ? (loc.source === 'manual' ? 'manual' : 'ok') : 'pending',
+    gstAmount: gstFor(amount, category),
+    syncState: 'pending'
+  };
+  if (DEMO_V1) { delete entry.gstAmount; delete entry.syncState; } // v1 schema has neither field
+  const btn = $('#saveBtn'); btn.disabled = true;
+  const wasEditing = state.editingId;
+  try {
+    let saved;
+    if (state.editingId) {
+      const old = await db.getEntry(state.editingId);
+      if (old && old.source === 'test') entry.syncState = 'local';
+      saved = await db.updateEntry({ id: state.editingId, ...entry });
+      toast('Entry updated', `${saved.shopName} · ${fmtINR(saved.billAmount)}`);
+    } else {
+      saved = await db.addEntry({ ...entry, timestamp: Date.now(), source: 'field' });
+      const n = incrementAdded();
+      $('#tabAdded').textContent = n; countUp($('#statSession'), n);
+      toast(entry.locationStatus === 'pending' ? 'Saved · location pending' : 'Entry saved', `${saved.shopName} · ${fmtINR(saved.billAmount)}${navigator.onLine ? '' : ' · will sync when online'}`);
+    }
+    resetForm();
+    await renderEntries({ flashId: saved.id });
+    entriesChanged({ type: wasEditing ? 'update' : 'add', id: saved.id });
+  } catch (err) {
+    toast('Could not save entry', err.message, { type: 'error', timeout: 8000 });
+  } finally { btn.disabled = false; }
+}
+
+async function loadIntoForm(id, focusLocation) {
+  const rec = await db.getEntry(id);
+  if (!rec) { toast('Entry not found', 'It may have been deleted in another tab.', { type: 'error' }); renderEntries(); return; }
+  const f = $('#entryForm');
+  f.elements.shopName.value = rec.shopName;
+  f.elements.billAmount.value = rec.billAmount;
+  f.elements.category.value = rec.category;
+  f.elements.notes.value = rec.notes || '';
+  f.elements.manualLat.value = rec.locationStatus === 'manual' ? rec.lat : '';
+  f.elements.manualLon.value = rec.locationStatus === 'manual' ? rec.lon : '';
+  state.editingId = rec.id;
+  state.location = rec.lat != null ? { lat: rec.lat, lon: rec.lon, accuracy: rec.accuracy, at: rec.updatedAt || rec.timestamp, source: rec.locationStatus === 'manual' ? 'manual' : 'gps' } : null;
+  $('#formTitle').textContent = `Editing entry #${rec.id}`;
+  $('#saveBtn span').textContent = 'Update entry';
+  $('#cancelEdit').hidden = false;
+  openManual(focusLocation || rec.locationStatus === 'manual');
+  updateFormDerived(); renderLocation(); autosave('edit');
+  $('#entry').scrollIntoView({ behavior: document.documentElement.classList.contains('no-motion') ? 'auto' : 'smooth' });
+  if (focusLocation) setTimeout(() => $('#locateBtn').focus(), 400);
+}
+
+async function generateTestData() {
+  const btn = $('#genBtn');
+  let center = state.location;
+  if (!center) {
+    try { $('#genResult').textContent = 'Getting your location to scatter test data around it…'; center = await getPosition(state.settings.highAccuracy); state.location = center; renderLocation(); }
+    catch (err) {
+      $('#genResult').textContent = '';
+      toast('Need a location first', `${err.title}. Enter coordinates manually in the form, then generate.`, { type: 'error', timeout: 7000 });
+      openManual(true);
+      return;
+    }
+  }
+  btn.disabled = true;
+  try {
+    const t0 = performance.now();
+    const rows = generateEntries(center, TEST_COUNT);
+    const t1 = performance.now();
+    if (DEMO_V1) rows.forEach((r) => { delete r.gstAmount; delete r.syncState; });
+    await db.bulkAdd(rows);
+    const t2 = performance.now();
+    $('#genResult').textContent = `${TEST_COUNT.toLocaleString('en-IN')} entries written in one transaction in ${Math.round(t2 - t1)} ms (generated in ${Math.round(t1 - t0)} ms) around ${center.lat.toFixed(4)}, ${center.lon.toFixed(4)}.`;
+    toast('Test data ready', `${TEST_COUNT.toLocaleString('en-IN')} entries in ${Math.round(t2 - t1)} ms`);
+    await renderEntries();
+    entriesChanged({ type: 'bulk', count: TEST_COUNT, ms: t2 - t1 });
+  } catch (err) {
+    toast('Could not generate test data', err.message, { type: 'error' });
+  } finally { btn.disabled = false; }
+}
+
+function bindEntries() {
+  $('#entryForm').addEventListener('submit', saveEntry);
+  $('#cancelEdit').addEventListener('click', () => resetForm());
+  document.addEventListener('app:form-reset', () => {
+    $('#formTitle').textContent = 'Sale at a shop';
+    $('#saveBtn span').textContent = 'Save entry';
+    $('#cancelEdit').hidden = true;
+  });
+  if (state.editingId) { $('#formTitle').textContent = `Editing entry #${state.editingId}`; $('#saveBtn span').textContent = 'Update entry'; $('#cancelEdit').hidden = false; }
+
+  // filters → remembered for this tab in Session Storage
+  const f = currentFilter();
+  $('#rangeSelect').value = f.range; $('#filterCategory').value = f.category; $('#searchBox').value = f.q;
+  $('#fromDate').value = f.from; $('#toDate').value = f.to;
+  const showCustom = () => $$('.custom-range').forEach((el) => { el.hidden = $('#rangeSelect').value !== 'custom'; });
+  showCustom();
+  const apply = () => {
+    updateTab({ filter: { range: $('#rangeSelect').value, category: $('#filterCategory').value, q: $('#searchBox').value, from: $('#fromDate').value, to: $('#toDate').value } });
+    showCustom(); renderEntries();
+  };
+  ['#rangeSelect', '#filterCategory', '#fromDate', '#toDate'].forEach((s) => $(s).addEventListener('change', apply));
+  $('#searchBox').addEventListener('input', debounce(apply, 200));
+  $('#moreBtn').addEventListener('click', () => { list.offset += list.pageSize; renderEntries({ append: true }); });
+
+  $('#entriesBody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-act]'); if (!btn) return;
+    const tr = btn.closest('tr'); const id = Number(tr.dataset.id);
+    if (btn.dataset.act === 'edit') loadIntoForm(id, false);
+    if (btn.dataset.act === 'locate') loadIntoForm(id, true);
+    if (btn.dataset.act === 'delete') {
+      const rec = await db.getEntry(id);
+      if (!rec) { renderEntries(); return; }
+      if (!(await confirmBox(`Delete ${rec.shopName}?`, `${fmtINR(rec.billAmount)} on ${fmtDateTime(rec.timestamp)}. You can undo for a few seconds.`))) return;
+      tr.classList.add('leaving');
+      try {
+        await db.deleteEntry(id);
+        setTimeout(() => renderEntries(), 300);
+        entriesChanged({ type: 'delete', id });
+        toast('Entry deleted', rec.shopName, { timeout: 7000, action: { label: 'Undo', fn: async () => {
+          try { await db.putEntry(rec); await renderEntries({ flashId: rec.id }); entriesChanged({ type: 'restore', id }); }
+          catch (err) { toast('Could not restore', err.message, { type: 'error' }); }
+        } } });
+      } catch (err) { tr.classList.remove('leaving'); toast('Delete failed', err.message, { type: 'error' }); }
+    }
+  });
+
+  $('#genBtn').addEventListener('click', generateTestData);
+  $('#clearTestBtn').addEventListener('click', async () => {
+    if (!(await confirmBox('Delete all test data?', 'Removes every generated entry. Your real field entries stay.', 'Delete'))) return;
+    try {
+      const t0 = performance.now();
+      const n = await db.deleteTestData();
+      $('#genResult').textContent = `Deleted ${n.toLocaleString('en-IN')} test entries in ${Math.round(performance.now() - t0)} ms.`;
+      await renderEntries(); entriesChanged({ type: 'bulk-delete', count: n });
+    } catch (err) { toast('Could not delete test data', err.message, { type: 'error' }); }
+  });
+}
+
+async function openDatabase() {
+  if (DEMO_V1) { db.useVersion(1); banner('Migration demo: the database is open at <b>version 1</b> (timestamp index only). Add an entry, then open the page without <code>?dbv=1</code> to watch it upgrade to version 2.'); }
+  try {
+    await db.openDB();
+    const up = db.lastUpgrade;
+    if (up && up.from >= 1) toast(`Database upgraded v${up.from} → v${up.to}`, `Added the category and syncState indexes; back-filled ${up.backfilled} entr${up.backfilled === 1 ? 'y' : 'ies'}.`, { timeout: 8000 });
+    return true;
+  } catch (err) {
+    banner(`IndexedDB could not be opened: ${esc(err.message)}`);
+    toast('Storage unavailable', err.message, { type: 'error', timeout: 9000 });
+    return false;
+  }
+}
 
 // ------------------------------------------------------------------ Task 4: Geolocation
 function renderLocation(mode, title, detail) {
@@ -433,10 +723,13 @@ async function boot() {
   bindSettings();
   bindDraft();
   bindGeo();
+  bindEntries();
   bindNav();
   bindNetwork();
   bindInstall();
   initMotion();
+  window.addEventListener('db-versionchange', () => banner('The database was upgraded in another tab. <b>Reload this page</b> to keep saving.', false));
+  if (await openDatabase()) { await renderEntries(); await renderCounts(); }
   await registerServiceWorker();
 }
 
