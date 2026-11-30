@@ -16,6 +16,8 @@ import { esc, fmtDateTime, fmtCompact, debounce, countUp } from './js/ui.js';
 import { CAT } from './js/domain.js';
 
 import { analyse } from './js/analysis.js';
+import { DonutChart } from './js/chart.js';
+import { PALETTES } from './js/domain.js';
 
 // ?dbv=1 opens the database at version 1 so the v1 → v2 migration can be demonstrated live.
 const DEMO_V1 = new URLSearchParams(location.search).get('dbv') === '1';
@@ -463,6 +465,50 @@ function bindWorker() {
   document.addEventListener('app:settings', (e) => { if (e.detail.changed.some((k) => ANALYSIS_KEYS.includes(k))) rerun(); });
 }
 
+// ------------------------------------------------------------------ Task 7: Canvas
+let chart = null;
+const DRAW_KEYS = ['palette', 'donutMeasure', 'theme'];
+
+async function showMatches(cat) {
+  const box = $('#matches');
+  try {
+    const res = await db.queryEntries({ category: cat.key, limit: 60 });
+    const spikes = new Set(lab.result ? lab.result.spikeIds : []);
+    $('#matchesTitle').textContent = `${cat.label}: ${res.total.toLocaleString('en-IN')} entries (newest ${res.rows.length})`;
+    $('#matchList').innerHTML = res.rows.map((e) => `<li class="${spikes.has(e.id) ? 'spike' : ''}">
+      <span><b>${esc(e.shopName)}</b>${spikes.has(e.id) ? ' <span class="pill locpending">spike</span>' : ''}</span>
+      <span class="num"><b>${fmtINR(e.billAmount)}</b></span>
+      <small>${fmtDateTime(e.timestamp)} · GST ${fmtINR(e.gstAmount ?? gstFor(e.billAmount, e.category))}${e.notes ? ' · ' + esc(e.notes) : ''}</small></li>`).join('') || '<li>No entries</li>';
+    box.hidden = false;
+    $('#chartSub').textContent = `· ${res.plan}`;
+    box.scrollIntoView({ behavior: document.documentElement.classList.contains('no-motion') ? 'auto' : 'smooth', block: 'nearest' });
+  } catch (err) { toast('Could not load entries', err.message, { type: 'error' }); }
+}
+
+function bindChart() {
+  window.__palette = PALETTES[state.settings.palette];
+  chart = new DonutChart($('#chart'), $('#chartTip'), { onSliceClick: showMatches });
+  chart.setSettings(state.settings);
+  document.addEventListener('app:analysis', (e) => {
+    chart.update(e.detail, state.settings);
+    $('#chartSub').textContent = `· ${e.detail.n.toLocaleString('en-IN')} entries · slices by ${({ amount: 'bill amount', count: 'entry count', gst: 'GST' })[state.settings.donutMeasure]}`;
+  });
+  document.addEventListener('app:settings', (e) => {
+    if (e.detail.changed.some((k) => DRAW_KEYS.includes(k))) {
+      window.__palette = PALETTES[e.detail.settings.palette];
+      chart.setSettings(e.detail.settings);
+      if (e.detail.changed.includes('palette')) renderEntries();
+    }
+  });
+  $('#matchesClose').addEventListener('click', () => { $('#matches').hidden = true; });
+  $('#exportBtn').addEventListener('click', async () => {
+    try {
+      const size = await chart.exportPNG(`gst-103-donut-${new Date().toISOString().slice(0, 10)}.png`);
+      toast('PNG exported', `${(size / 1024).toFixed(0)} KB, drawn at ${window.devicePixelRatio || 1}× pixel ratio.`);
+    } catch (err) { toast('Export failed', err.message, { type: 'error' }); }
+  });
+}
+
 // ------------------------------------------------------------------ Task 4: Geolocation
 function renderLocation(mode, title, detail) {
   const panel = $('#locPanel');
@@ -875,6 +921,7 @@ async function boot() {
   bindGeo();
   bindEntries();
   bindWorker();
+  bindChart();
   bindNav();
   bindNetwork();
   bindInstall();

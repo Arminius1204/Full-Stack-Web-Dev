@@ -23,6 +23,7 @@ const APP_SHELL = [
   './js/db.js',
   './js/testdata.js',
   './js/analysis.js',
+  './js/chart.js',
   './worker.js'
 ];
 
