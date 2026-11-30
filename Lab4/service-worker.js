@@ -18,7 +18,8 @@ const APP_SHELL = [
   './js/ui.js',
   './js/domain.js',
   './js/settings.js',
-  './js/session.js'
+  './js/session.js',
+  './js/geo.js'
 ];
 
 self.addEventListener('install', (event) => {

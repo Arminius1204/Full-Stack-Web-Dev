@@ -8,6 +8,7 @@ import { $, $$, toast, banner, initMotion, timeAgo, fmtINR, confirmBox } from '.
 import { CATEGORIES, LS_KEY, gstFor } from './js/domain.js';
 import { loadSettings, saveSettings, resetSettings, storageAvailable, DEFAULTS } from './js/settings.js';
 import { AUTOSAVE_SECONDS, loadDraft, saveDraft, clearDraft, initTab } from './js/session.js';
+import { getPosition, startTracking, stopTracking, haversine, permissionState, validCoords } from './js/geo.js';
 
 const state = {
   swReg: null,
@@ -16,8 +17,116 @@ const state = {
   tab: null,
   location: null,     // { lat, lon, accuracy, at, source: 'gps'|'watch'|'manual' } or null
   editingId: null,
-  lastDraftSave: 0
+  lastDraftSave: 0,
+  watchId: null,
+  trackUpdates: 0,
+  lastGeoError: null
 };
+
+// ------------------------------------------------------------------ Task 4: Geolocation
+function renderLocation(mode, title, detail) {
+  const panel = $('#locPanel');
+  const loc = state.location;
+  if (!mode) {
+    if (loc) {
+      mode = state.watchId != null ? 'tracking' : 'found';
+      title = `${loc.lat.toFixed(5)}°, ${loc.lon.toFixed(5)}°`;
+      detail = loc.source === 'manual'
+        ? 'Entered manually · accuracy unknown'
+        : `Accuracy ±${loc.accuracy} m · ${loc.source === 'watch' ? 'live tracking' : 'GPS fix'} · ${timeAgo(loc.at)}`;
+    } else if (state.lastGeoError) {
+      mode = 'pending'; title = 'Location pending';
+      detail = `${state.lastGeoError.title}. You can still save: the entry is stored as "location pending".`;
+    } else { mode = ''; title = 'No location yet'; detail = 'Tap “Get location” at the shop.'; }
+  }
+  panel.className = 'loc-panel ' + mode;
+  $('#locTitle').textContent = title;
+  $('#locDetail').textContent = detail;
+}
+
+function openManual(open) {
+  $('#manualFields').hidden = !open;
+  $('#manualBtn').setAttribute('aria-expanded', String(open));
+  $('#manualBtn').textContent = open ? 'Hide manual entry' : 'Enter manually';
+}
+
+function onGeoError(err) {
+  state.lastGeoError = err;
+  renderLocation('error', err.title, err.help);
+  openManual(true); // never block the rep: offer manual coordinates straight away
+  toast(err.title, err.help, { type: 'error', timeout: 7000 });
+}
+
+async function locateOnce() {
+  const btn = $('#locateBtn');
+  btn.disabled = true;
+  renderLocation('searching', 'Finding the shop…', `High accuracy ${state.settings.highAccuracy ? 'on' : 'off'} · up to 10 s`);
+  try {
+    state.location = await getPosition(state.settings.highAccuracy);
+    state.lastGeoError = null;
+    renderLocation();
+    autosave('location');
+  } catch (err) {
+    onGeoError(err);
+  } finally { btn.disabled = false; }
+}
+
+function toggleTracking() {
+  const btn = $('#trackBtn');
+  if (state.watchId != null) {
+    stopTracking(state.watchId);
+    state.watchId = null;
+    btn.setAttribute('aria-pressed', 'false'); btn.textContent = 'Start tracking';
+    renderLocation();
+    return;
+  }
+  state.trackUpdates = 0;
+  let prev = null;
+  state.watchId = startTracking((fix) => {
+    state.trackUpdates++;
+    const moved = prev ? Math.round(haversine(prev.lat, prev.lon, fix.lat, fix.lon)) : 0;
+    prev = fix;
+    state.location = fix; state.lastGeoError = null;
+    $('#trackCount').textContent = `${state.trackUpdates} (moved ${moved} m)`;
+    renderLocation(); autosave('tracking');
+  }, (err) => {
+    if (state.watchId != null) { stopTracking(state.watchId); state.watchId = null; }
+    btn.setAttribute('aria-pressed', 'false'); btn.textContent = 'Start tracking';
+    onGeoError(err);
+  }, state.settings.highAccuracy);
+  if (state.watchId != null) {
+    btn.setAttribute('aria-pressed', 'true'); btn.textContent = 'Stop tracking';
+    renderLocation('tracking', 'Tracking…', 'Location updates as you walk to the next shop.');
+  }
+}
+
+function readManual() {
+  const f = $('#entryForm');
+  const lat = parseFloat(f.elements.manualLat.value), lon = parseFloat(f.elements.manualLon.value);
+  const filled = f.elements.manualLat.value !== '' || f.elements.manualLon.value !== '';
+  return { lat, lon, filled, ok: validCoords(lat, lon) };
+}
+
+function bindGeo() {
+  $('#locateBtn').addEventListener('click', locateOnce);
+  $('#trackBtn').addEventListener('click', toggleTracking);
+  $('#manualBtn').addEventListener('click', () => openManual($('#manualFields').hidden));
+  const onManual = () => {
+    const m = readManual();
+    const f = $('#entryForm');
+    [f.elements.manualLat, f.elements.manualLon].forEach((el) => el.classList.toggle('invalid', m.filled && !m.ok));
+    if (m.ok) { state.location = { lat: m.lat, lon: m.lon, accuracy: null, at: Date.now(), source: 'manual' }; renderLocation(); }
+    else if (state.location && state.location.source === 'manual') { state.location = null; renderLocation(); }
+  };
+  $('#entryForm').elements.manualLat.addEventListener('input', onManual);
+  $('#entryForm').elements.manualLon.addEventListener('input', onManual);
+  document.addEventListener('app:draft-restored', () => { openManual(!$('#manualFields').hidden); renderLocation(); });
+  document.addEventListener('app:form-reset', () => { state.lastGeoError = null; openManual(false); renderLocation(); });
+  setInterval(() => { if (state.location && state.location.source !== 'manual') renderLocation(); }, 15000);
+  openManual(!$('#manualFields').hidden); // sync button label with a restored draft
+  renderLocation();
+  permissionState().then((s) => { if (s === 'denied') { state.lastGeoError = { title: 'Location permission denied' }; renderLocation(); openManual(true); } });
+}
 
 // ------------------------------------------------------------------ Task 3: Session Storage draft
 const FORM_FIELDS = ['shopName', 'billAmount', 'category', 'notes', 'manualLat', 'manualLon'];
@@ -323,6 +432,7 @@ async function boot() {
   fillCategorySelects();
   bindSettings();
   bindDraft();
+  bindGeo();
   bindNav();
   bindNetwork();
   bindInstall();
