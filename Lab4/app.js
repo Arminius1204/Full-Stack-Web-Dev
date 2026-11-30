@@ -4,15 +4,107 @@
    Geolocation → entry form (draft in Session Storage) → IndexedDB → Web Worker (P1)
    → Canvas (P2), with Local Storage settings shaping the worker and the canvas,
    and the Service Worker caching all of it for offline use. */
-import { $, $$, toast, banner, initMotion } from './js/ui.js';
-import { CATEGORIES, LS_KEY } from './js/domain.js';
+import { $, $$, toast, banner, initMotion, timeAgo, fmtINR, confirmBox } from './js/ui.js';
+import { CATEGORIES, LS_KEY, gstFor } from './js/domain.js';
 import { loadSettings, saveSettings, resetSettings, storageAvailable, DEFAULTS } from './js/settings.js';
+import { AUTOSAVE_SECONDS, loadDraft, saveDraft, clearDraft, initTab } from './js/session.js';
 
 const state = {
   swReg: null,
   installEvent: null,
-  settings: null
+  settings: null,
+  tab: null,
+  location: null,     // { lat, lon, accuracy, at, source: 'gps'|'watch'|'manual' } or null
+  editingId: null,
+  lastDraftSave: 0
 };
+
+// ------------------------------------------------------------------ Task 3: Session Storage draft
+const FORM_FIELDS = ['shopName', 'billAmount', 'category', 'notes', 'manualLat', 'manualLon'];
+
+function readForm() {
+  const f = $('#entryForm');
+  const d = {};
+  FORM_FIELDS.forEach((k) => { d[k] = f.elements[k].value; });
+  d.manualOpen = !$('#manualFields').hidden;
+  d.location = state.location;
+  d.editingId = state.editingId;
+  return d;
+}
+
+const formHasContent = (d) => !!(d.shopName.trim() || d.billAmount || d.notes.trim() || d.location);
+
+function autosave(reason) {
+  const d = readForm();
+  if (!formHasContent(d) && !state.editingId) { renderDraftChip(); return; }
+  if (saveDraft(d)) state.lastDraftSave = Date.now();
+  renderDraftChip(reason);
+}
+
+function renderDraftChip() {
+  const chip = $('#draftChip');
+  const d = readForm();
+  if (state.editingId) { chip.textContent = `Editing #${state.editingId}`; chip.className = 'chip warn'; }
+  else if (!formHasContent(d)) { chip.textContent = 'Empty draft'; chip.className = 'chip'; }
+  else { chip.textContent = `Draft saved ${state.lastDraftSave ? timeAgo(state.lastDraftSave) : '…'}`; chip.className = 'chip ok'; }
+  $('#autosaveInfo').textContent = `every ${AUTOSAVE_SECONDS} s · ${state.lastDraftSave ? timeAgo(state.lastDraftSave) : 'not yet'}`;
+}
+
+function updateFormDerived() {
+  const f = $('#entryForm');
+  const amt = Number(f.elements.billAmount.value) || 0;
+  const cat = CATEGORIES.find((c) => c.key === f.elements.category.value) || CATEGORIES[0];
+  $('#gstPreview').textContent = `GST ${cat.rate}%: ${fmtINR(gstFor(amt, cat.key))} · total ${fmtINR(amt + gstFor(amt, cat.key))}`;
+  $('#notesCount').textContent = f.elements.notes.value.length;
+}
+
+function restoreDraft() {
+  const d = loadDraft();
+  const f = $('#entryForm');
+  if (!d) { f.elements.category.value = state.settings.defaultCategory; updateFormDerived(); renderDraftChip(); return false; }
+  FORM_FIELDS.forEach((k) => { if (d[k] != null) f.elements[k].value = d[k]; });
+  $('#manualFields').hidden = !d.manualOpen;
+  $('#manualBtn').setAttribute('aria-expanded', String(!!d.manualOpen));
+  state.location = d.location || null;
+  state.editingId = d.editingId || null;
+  state.lastDraftSave = d.savedAt || 0;
+  updateFormDerived(); renderDraftChip();
+  document.dispatchEvent(new CustomEvent('app:draft-restored', { detail: d }));
+  return formHasContent(d);
+}
+
+function resetForm() {
+  const f = $('#entryForm');
+  f.reset();
+  f.querySelectorAll('.invalid').forEach((el) => el.classList.remove('invalid'));
+  f.querySelectorAll('.hint[data-hint]').forEach((h) => { h.textContent = ''; h.className = 'hint'; });
+  f.elements.category.value = state.settings.defaultCategory;
+  state.location = null; state.editingId = null; state.lastDraftSave = 0;
+  $('#manualFields').hidden = true; $('#manualBtn').setAttribute('aria-expanded', 'false');
+  clearDraft();
+  updateFormDerived(); renderDraftChip();
+  document.dispatchEvent(new CustomEvent('app:form-reset'));
+}
+
+function bindDraft() {
+  state.tab = initTab();
+  $('#tabId').textContent = state.tab.id + (state.tab.fresh ? ' (new)' : ` (reload ${state.tab.reloads})`);
+  $('#tabAdded').textContent = state.tab.added || 0;
+  $('#statSession').textContent = state.tab.added || 0;
+
+  const f = $('#entryForm');
+  f.addEventListener('input', () => { updateFormDerived(); autosave('input'); });   // every input change
+  setInterval(() => autosave('timer'), AUTOSAVE_SECONDS * 1000);                     // and every K seconds
+  setInterval(renderDraftChip, 1000);
+  document.addEventListener('app:settings', (e) => {
+    if (e.detail.changed.includes('defaultCategory') && !formHasContent(readForm())) f.elements.category.value = e.detail.settings.defaultCategory;
+  });
+  $('#clearDraft').addEventListener('click', async () => {
+    if (formHasContent(readForm()) && !(await confirmBox('Clear this draft?', 'The entry you are typing will be discarded from this tab.', 'Clear'))) return;
+    resetForm();
+  });
+  if (restoreDraft()) toast('Draft restored', 'Your unsaved entry from this tab is back.', { timeout: 3500 });
+}
 
 // ------------------------------------------------------------------ Task 2: Local Storage settings
 const mql = window.matchMedia('(prefers-color-scheme: dark)');
@@ -230,6 +322,7 @@ function fillCategorySelects() {
 async function boot() {
   fillCategorySelects();
   bindSettings();
+  bindDraft();
   bindNav();
   bindNetwork();
   bindInstall();

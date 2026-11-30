@@ -17,7 +17,8 @@ const APP_SHELL = [
   './icons/icon-512.png',
   './js/ui.js',
   './js/domain.js',
-  './js/settings.js'
+  './js/settings.js',
+  './js/session.js'
 ];
 
 self.addEventListener('install', (event) => {
