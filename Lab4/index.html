@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ledgerleaf Field Companion · GST sales on the road</title>
+  <meta name="description" content="Offline-first PWA for GST sales reps: record location-tagged bills at each shop, analyse them in a background thread and see the result on a canvas.">
+  <meta name="theme-color" content="#173326">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;0,9..144,800;1,9..144,500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // Apply the saved theme before first paint (reads the Local Storage settings object).
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('gst_103.settings') || '{}');
+        var dark = s.theme === 'dark' || (s.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) document.documentElement.classList.add('no-motion');
+      } catch (e) { document.documentElement.dataset.theme = 'light'; }
+    })();
+  </script>
+</head>
+<body>
+  <div id="preloader" aria-hidden="true">
+    <div class="pre-inner">
+      <svg class="pre-leaf" viewBox="0 0 64 64"><path d="M32 58C14 50 8 32 14 12c18 2 34 12 38 30-4 10-10 14-20 16z"/><path class="vein" d="M32 58C28 42 22 28 14 12"/></svg>
+      <span class="pre-word">Field Companion</span>
+      <span class="pre-count">000</span>
+    </div>
+  </div>
+  <div class="scroll-progress" aria-hidden="true"></div>
+  <div id="banner" class="banner" role="alert" hidden></div>
+
+  <header class="site-header">
+    <a href="#home" class="brand" aria-label="Ledgerleaf Field Companion home">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 58C14 50 8 32 14 12c18 2 34 12 38 30-4 10-10 14-20 16z"/><path class="vein" d="M32 58C28 42 22 28 14 12"/></svg>
+      <span>Ledgerleaf<small>Field</small></span>
+    </a>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="#entry">New entry</a>
+      <a href="#entries">Entries</a>
+      <a href="#analysis">Analysis</a>
+      <a href="#settings">Settings</a>
+      <a href="#offline">Offline</a>
+    </nav>
+    <div class="header-tools">
+      <span class="net-badge" id="netBadge" role="status" aria-live="polite"><i></i><span>Online</span></span>
+      <button class="icon-btn" id="installBtn" type="button" title="Install app" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg>
+        <span class="sr-only">Install app</span>
+      </button>
+      <button class="icon-btn" id="themeToggle" type="button" title="Light / dark theme">
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+        <span class="sr-only">Toggle theme</span>
+      </button>
+      <button class="burger" id="burger" type="button" aria-controls="nav" aria-expanded="false"><span></span><span></span><span class="sr-only">Menu</span></button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============ HERO ============ -->
+    <section id="home" class="hero">
+      <div class="hero-leaves" aria-hidden="true">
+        <svg class="leaf l1" data-parallax="-0.12" viewBox="0 0 64 64"><path d="M32 58C14 50 8 32 14 12c18 2 34 12 38 30-4 10-10 14-20 16z"/></svg>
+        <svg class="leaf l2" data-parallax="0.08" viewBox="0 0 64 64"><path d="M32 58C14 50 8 32 14 12c18 2 34 12 38 30-4 10-10 14-20 16z"/></svg>
+        <svg class="leaf l3" data-parallax="-0.2" viewBox="0 0 64 64"><path d="M32 58C14 50 8 32 14 12c18 2 34 12 38 30-4 10-10 14-20 16z"/></svg>
+        <div class="blob b1" data-parallax="0.1"></div>
+        <div class="blob b2" data-parallax="-0.06"></div>
+      </div>
+      <div class="hero-inner">
+        <p class="eyebrow" data-reveal><span class="dot"></span><span id="welcomeLine">GST field companion for sales reps visiting shops</span></p>
+        <h1 class="display" data-split-reveal>Every shop visit, <em>billed and pinned</em>, even offline.</h1>
+        <p class="lede" data-reveal data-delay="300">Record each sale at the shop counter with its exact location. Ledgerleaf checks every bill against your rolling average in a background thread, draws a GST category donut, and keeps working when the signal drops.</p>
+        <div class="hero-cta" data-reveal data-delay="450">
+          <a href="#entry" class="btn btn-primary magnetic"><span>Record a sale</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+          <a href="#analysis" class="btn btn-ghost magnetic"><span>See the analysis</span></a>
+        </div>
+      </div>
+      <div class="stats" data-reveal data-delay="200">
+        <article class="stat"><span class="stat-label">Entries stored</span><strong class="stat-value" id="statTotal">0</strong><span class="stat-foot">IndexedDB · gst_103</span></article>
+        <article class="stat"><span class="stat-label">Added in this tab</span><strong class="stat-value" id="statSession">0</strong><span class="stat-foot">Session Storage</span></article>
+        <article class="stat"><span class="stat-label">Waiting to sync</span><strong class="stat-value" id="statPending">0</strong><span class="stat-foot" id="statPendingFoot">offline queue</span></article>
+        <article class="stat stat-accent"><span class="stat-label">Bills flagged</span><strong class="stat-value" id="statFlags">0</strong><span class="stat-foot" id="statFlagsFoot">run the analysis</span></article>
+      </div>
+    </section>
+
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee-track">
+        <span>Geolocation</span><i>✦</i><span>Session draft</span><i>✦</i><span>IndexedDB</span><i>✦</i><span>Web Worker</span><i>✦</i><span>Canvas</span><i>✦</i><span>Local Storage</span><i>✦</i><span>Service Worker</span><i>✦</i>
+        <span>Geolocation</span><i>✦</i><span>Session draft</span><i>✦</i><span>IndexedDB</span><i>✦</i><span>Web Worker</span><i>✦</i><span>Canvas</span><i>✦</i><span>Local Storage</span><i>✦</i><span>Service Worker</span><i>✦</i>
+      </div>
+    </div>
+
+    <!-- ============ ENTRY FORM ============ -->
+    <section id="entry" class="section">
+      <header class="section-head">
+        <span class="kicker" data-reveal>01 · New entry</span>
+        <h2 class="h2" data-split-reveal>At the counter, <em>in under a minute.</em></h2>
+        <p class="section-lede" data-reveal><b>Geolocation</b> fills in where you are. Your half-typed entry is autosaved to <b>Session Storage</b> every 5 seconds and on every keystroke, so a refresh never loses it.</p>
+      </header>
+
+      <div class="grid-entry">
+        <form id="entryForm" class="card card-paper" novalidate data-reveal>
+          <div class="card-head">
+            <h3 id="formTitle">Sale at a shop</h3>
+            <span class="chip" id="draftChip">Empty draft</span>
+          </div>
+          <div class="fields">
+            <label class="field span-2">
+              <span>Shop name</span>
+              <input name="shopName" required maxlength="80" placeholder="e.g. Sri Lakshmi Traders" autocomplete="off" list="shopList">
+              <datalist id="shopList"></datalist>
+              <small class="hint" data-hint="shopName"></small>
+            </label>
+            <label class="field">
+              <span>Bill amount (taxable, ₹)</span>
+              <input name="billAmount" type="number" inputmode="decimal" min="1" max="10000000" step="0.01" required placeholder="0.00">
+              <small class="hint" data-hint="billAmount"></small>
+            </label>
+            <label class="field">
+              <span>GST category</span>
+              <select name="category" id="categorySelect" required></select>
+              <small class="hint" id="gstPreview">GST: ₹0.00</small>
+            </label>
+            <label class="field span-2">
+              <span>Visit notes</span>
+              <textarea name="notes" rows="3" maxlength="400" placeholder="What was ordered, credit terms, follow-up…"></textarea>
+              <small class="hint"><span id="notesCount">0</span>/400</small>
+            </label>
+          </div>
+
+          <div class="loc-panel" id="locPanel" aria-live="polite">
+            <div class="radar" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+            <div class="loc-text">
+              <strong id="locTitle">No location yet</strong>
+              <span id="locDetail" class="muted">Tap “Get location” at the shop.</span>
+            </div>
+          </div>
+          <div class="loc-actions">
+            <button type="button" class="btn btn-ghost sm" id="locateBtn">Get location</button>
+            <button type="button" class="btn btn-ghost sm" id="trackBtn" aria-pressed="false">Start tracking</button>
+            <button type="button" class="btn btn-text sm" id="manualBtn" aria-expanded="false" aria-controls="manualFields">Enter manually</button>
+          </div>
+          <div class="fields manual-fields" id="manualFields" hidden>
+            <label class="field"><span>Latitude</span><input name="manualLat" type="number" step="0.000001" min="-90" max="90" placeholder="12.971600"></label>
+            <label class="field"><span>Longitude</span><input name="manualLon" type="number" step="0.000001" min="-180" max="180" placeholder="77.594600"></label>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn btn-primary magnetic" type="submit" id="saveBtn"><span>Save entry</span></button>
+            <button class="btn btn-text" type="button" id="cancelEdit" hidden>Cancel edit</button>
+            <button class="btn btn-text" type="button" id="clearDraft">Clear draft</button>
+          </div>
+          <p class="tiny muted">No location? You can still save. The entry is stored as <b>location pending</b> and you can add the location later.</p>
+        </form>
+
+        <aside class="card side-card" data-reveal data-delay="120">
+          <h3>This tab</h3>
+          <dl class="kv">
+            <div><dt>Tab</dt><dd id="tabId">–</dd></div>
+            <div><dt>Draft autosave</dt><dd id="autosaveInfo">every 5 s</dd></div>
+            <div><dt>Entries added here</dt><dd id="tabAdded">0</dd></div>
+            <div><dt>Tracking updates</dt><dd id="trackCount">0</dd></div>
+          </dl>
+          <p class="tiny muted">Session Storage belongs to this tab only. Close the tab and the draft and counters are gone. Refresh it and they come back.</p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============ ENTRIES (IndexedDB) ============ -->
+    <section id="entries" class="section section-dark">
+      <svg class="wave wave-top" viewBox="0 0 1440 80" preserveAspectRatio="none" aria-hidden="true"><path d="M0 80V40c120-30 240-30 360 0s240 30 360 0 240-30 360 0 240 30 360 0v40z"/></svg>
+      <header class="section-head">
+        <span class="kicker" data-reveal>02 · Entries</span>
+        <h2 class="h2" data-split-reveal>Your route, <em>stored on the phone.</em></h2>
+        <p class="section-lede" data-reveal>Entries live in <b>IndexedDB</b> (<code>gst_103</code>, version 2). The date filter uses the <b>timestamp index</b> with <code>IDBKeyRange.bound</code>, and the category filter uses the <b>category index</b> with <code>IDBKeyRange.only</code>.</p>
+      </header>
+
+      <div class="card toolbar-card" data-reveal>
+        <div class="toolbar">
+          <label class="field compact">
+            <span>Date range</span>
+            <select id="rangeSelect">
+              <option value="all">All dates</option>
+              <option value="today">Today</option>
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+              <option value="custom">Custom…</option>
+            </select>
+          </label>
+          <label class="field compact custom-range" hidden><span>From</span><input type="date" id="fromDate"></label>
+          <label class="field compact custom-range" hidden><span>To</span><input type="date" id="toDate"></label>
+          <label class="field compact">
+            <span>Category</span>
+            <select id="filterCategory"><option value="">All categories</option></select>
+          </label>
+          <label class="field compact grow">
+            <span>Search</span>
+            <input type="search" id="searchBox" placeholder="Shop or notes…">
+          </label>
+        </div>
+        <div class="toolbar-foot">
+          <p class="tiny muted" id="queryInfo">Query: all entries</p>
+          <div class="toolbar-actions">
+            <button class="btn btn-ghost sm" type="button" id="genBtn">Generate 5,300 test entries</button>
+            <button class="btn btn-text sm danger" type="button" id="clearTestBtn">Delete test data</button>
+          </div>
+        </div>
+        <p class="gen-result" id="genResult" aria-live="polite"></p>
+      </div>
+
+      <div class="list-wrap" data-reveal>
+        <table class="entries" id="entriesTable">
+          <thead><tr><th>When</th><th>Shop</th><th>Category</th><th class="num">Bill</th><th class="num">GST</th><th>Location</th><th>Sync</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="entriesBody"></tbody>
+        </table>
+        <div class="empty" id="entriesEmpty" hidden>
+          <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 58C14 50 8 32 14 12c18 2 34 12 38 30-4 10-10 14-20 16z"/></svg>
+          <h3>No entries yet</h3>
+          <p class="muted">Record your first sale above, or generate test data.</p>
+        </div>
+        <div class="list-foot"><button class="btn btn-ghost sm" type="button" id="moreBtn" hidden>Show 50 more</button></div>
+      </div>
+    </section>
+
+    <!-- ============ ANALYSIS (Worker + Canvas) ============ -->
+    <section id="analysis" class="section">
+      <header class="section-head">
+        <span class="kicker" data-reveal>03 · Analysis</span>
+        <h2 class="h2" data-split-reveal>Rolling averages, <em>worked out off the main thread.</em></h2>
+        <p class="section-lede" data-reveal>A <b>Web Worker</b> opens IndexedDB, sorts every entry by time, and works out the moving average, minimum and maximum over the last <b id="wLabel">6</b> bills, with a bootstrap confidence band. It flags spikes and bills that need an e-way bill. <b>Canvas</b> draws the result as a GST category donut.</p>
+      </header>
+
+      <div class="grid-lab">
+        <div class="card" data-reveal>
+          <div class="card-head"><h3>Run analysis</h3><span class="chip" id="workerChip">Idle</span></div>
+          <label class="switch-row">
+            <span><b>Run on main thread</b><small class="muted">Same code without the worker. The page will freeze.</small></span>
+            <span class="switch"><input type="checkbox" id="mainToggle"><span></span></span>
+          </label>
+          <div class="progress" aria-hidden="true"><span id="progressBar"></span></div>
+          <p class="progress-text" id="progressText" aria-live="polite">Ready.</p>
+          <div class="form-actions">
+            <button class="btn btn-primary magnetic" type="button" id="runBtn"><span>Run analysis</span></button>
+            <button class="btn btn-ghost" type="button" id="cancelBtn" disabled><span>Cancel</span></button>
+          </div>
+          <table class="mini-table timing" id="timingTable">
+            <tr><th>Mode</th><th class="num">Entries</th><th class="num">Read</th><th class="num">Analyse</th><th class="num">Longest frame</th></tr>
+            <tr data-mode="worker"><td>Web Worker</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
+            <tr data-mode="main"><td>Main thread</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
+          </table>
+        </div>
+
+        <div class="card pulse-card" data-reveal data-delay="120">
+          <div class="card-head"><h3>Is the page still alive?</h3><span class="chip chip-soft">main thread</span></div>
+          <div class="pulse-row">
+            <div class="spinner-leaf" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M32 58C14 50 8 32 14 12c18 2 34 12 38 30-4 10-10 14-20 16z"/></svg></div>
+            <div>
+              <div class="fps"><strong id="fpsValue">60</strong><span>frames / sec</span></div>
+              <div class="fps-graph" id="fpsGraph" aria-hidden="true"></div>
+            </div>
+          </div>
+          <button type="button" class="btn btn-ghost sm" id="clickTest">Click me while it runs: <b id="clickCount">0</b></button>
+          <p class="tiny muted" id="longestFrame">Longest frame: –</p>
+        </div>
+      </div>
+
+      <div class="alerts" id="alerts" aria-live="polite"></div>
+
+      <div class="card chart-card" data-reveal>
+        <div class="card-head">
+          <h3>GST categories <span class="muted" id="chartSub">· run the analysis to draw</span></h3>
+          <div class="chart-actions">
+            <button class="btn btn-ghost sm" type="button" id="exportBtn">Export PNG</button>
+          </div>
+        </div>
+        <div class="canvas-wrap" id="canvasWrap">
+          <canvas id="chart" role="img" aria-label="Donut chart of entries by GST category with rolling statistics"></canvas>
+          <div class="chart-tip" id="chartTip" hidden></div>
+        </div>
+        <p class="tiny muted">Hover a slice or a point to see details. Click a slice to list its entries (category index + <code>IDBKeyRange.only</code>).</p>
+      </div>
+
+      <div class="card matches" id="matches" hidden>
+        <div class="card-head"><h3 id="matchesTitle">Matching entries</h3><button class="btn btn-text sm" type="button" id="matchesClose">Close</button></div>
+        <ol class="match-list" id="matchList"></ol>
+      </div>
+    </section>
+
+    <!-- ============ SETTINGS (Local Storage) ============ -->
+    <section id="settings" class="section section-moss">
+      <svg class="wave wave-top" viewBox="0 0 1440 80" preserveAspectRatio="none" aria-hidden="true"><path d="M0 80V30c160 40 320 40 480 10s320-40 480-10 320 40 480 0v50z"/></svg>
+      <header class="section-head">
+        <span class="kicker" data-reveal>04 · Settings</span>
+        <h2 class="h2" data-split-reveal>Your rules, <em>remembered on this phone.</em></h2>
+        <p class="section-lede" data-reveal>Settings are saved as one JSON object in <b>Local Storage</b>. Each one changes how the worker analyses entries or how the canvas draws them.</p>
+      </header>
+
+      <form id="settingsForm" class="card settings-card" novalidate data-reveal>
+        <div class="settings-grid">
+          <fieldset>
+            <legend>Analysis <small>→ Web Worker</small></legend>
+            <label class="field"><span>Rolling window (W entries)</span><input name="windowSize" type="number" min="3" max="30" step="1" required><small class="hint">P1 default: 3 + (103 mod 5) = 6</small></label>
+            <label class="field"><span>Spike threshold (% above rolling average)</span><input name="spikePct" type="number" min="5" max="500" step="5" required></label>
+            <label class="field"><span>Bootstrap resamples per window</span><input name="bootstrap" type="number" min="100" max="5000" step="100" required><small class="hint">More resamples = steadier band, heavier work</small></label>
+            <label class="field"><span>E-way bill limit (₹, incl. GST)</span><input name="eWayLimit" type="number" min="1000" max="10000000" step="1000" required></label>
+          </fieldset>
+          <fieldset>
+            <legend>Drawing <small>→ Canvas</small></legend>
+            <label class="field"><span>Donut slices show</span>
+              <select name="donutMeasure"><option value="amount">Total bill amount</option><option value="count">Number of entries</option><option value="gst">GST collected</option></select></label>
+            <label class="field"><span>Colour palette</span>
+              <select name="palette"><option value="leaf">Leaf (default)</option><option value="contrast">High contrast (colour-blind safe)</option><option value="warm">Warm market</option></select></label>
+            <label class="field"><span>Points on rolling strip</span><input name="stripPoints" type="number" min="20" max="300" step="10" required></label>
+          </fieldset>
+          <fieldset>
+            <legend>Field defaults</legend>
+            <label class="field"><span>Your name (rep)</span><input name="repName" maxlength="40" placeholder="e.g. Akshat"></label>
+            <label class="field"><span>Default category</span><select name="defaultCategory" id="defaultCategorySelect"></select></label>
+            <label class="switch-row"><span><b>High-accuracy GPS</b><small class="muted">Better at telling neighbouring shops apart, uses more battery</small></span><span class="switch"><input type="checkbox" name="highAccuracy"><span></span></span></label>
+            <label class="field"><span>Theme</span><select name="theme"><option value="auto">Follow device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+          </fieldset>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary magnetic" type="submit"><span>Save settings</span></button>
+          <button class="btn btn-ghost" type="button" id="resetSettings"><span>Reset settings</span></button>
+          <span class="chip" id="settingsChip">Defaults</span>
+        </div>
+      </form>
+    </section>
+
+    <!-- ============ OFFLINE / PWA ============ -->
+    <section id="offline" class="section">
+      <header class="section-head">
+        <span class="kicker" data-reveal>05 · Offline</span>
+        <h2 class="h2" data-split-reveal>No signal? <em>Keep selling.</em></h2>
+        <p class="section-lede" data-reveal>A <b>Service Worker</b> caches the whole app (<code id="cacheNameInline">gst-103-v1</code>). Entries saved offline wait in a queue and sync automatically when the connection comes back.</p>
+      </header>
+      <div class="grid-offline">
+        <article class="card" data-reveal>
+          <div class="card-head"><h3>Service Worker</h3><span class="chip" id="swChip">checking…</span></div>
+          <dl class="kv">
+            <div><dt>Status</dt><dd id="swState">–</dd></div>
+            <div><dt>Controls this page</dt><dd id="swControl">–</dd></div>
+            <div><dt>Network</dt><dd id="netState">–</dd></div>
+          </dl>
+          <h4>Cache Storage</h4>
+          <ul class="tags" id="cacheList"><li>–</li></ul>
+          <div class="form-actions"><button class="btn btn-ghost sm" type="button" id="swUpdate">Check for update</button></div>
+        </article>
+        <article class="card" data-reveal data-delay="100">
+          <div class="card-head"><h3>Sync queue</h3><span class="chip" id="syncChip">–</span></div>
+          <p class="muted" id="syncText">Entries you save are queued and sent to the head-office endpoint (<code>/api/sync</code>) when you're online.</p>
+          <div class="form-actions"><button class="btn btn-ghost sm" type="button" id="syncBtn">Sync now</button></div>
+          <p class="tiny muted" id="syncLast"></p>
+        </article>
+        <article class="card" data-reveal data-delay="200">
+          <div class="card-head"><h3>Storage on this device</h3><span class="chip chip-soft">navigator.storage</span></div>
+          <div class="meter"><span id="storageBar"></span></div>
+          <p class="muted" id="storageText">Measuring…</p>
+          <div class="form-actions"><button class="btn btn-ghost sm" type="button" id="persistBtn">Protect my data</button></div>
+          <p class="tiny muted" id="persistText"></p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-big" aria-hidden="true">Field Companion</div>
+    <div class="footer-row">
+      <p>Geolocation → Session Storage → IndexedDB → Web Worker → Canvas, shaped by Local Storage and cached by a Service Worker. Plain JavaScript, no libraries.</p>
+      <p class="muted">Lab 4 · R = 103 · GST rates are indicative.</p>
+    </div>
+  </footer>
+
+  <dialog id="confirmDialog" class="dialog dialog-sm">
+    <form method="dialog">
+      <h3 id="confirmTitle">Are you sure?</h3>
+      <p id="confirmText" class="muted"></p>
+      <div class="form-actions">
+        <button class="btn btn-ghost" value="cancel">Cancel</button>
+        <button class="btn btn-primary danger-fill" value="ok" id="confirmOk">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
